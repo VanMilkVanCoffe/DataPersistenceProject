@@ -1,9 +1,9 @@
-using System.Collections;
-using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
-using UnityEngine.InputSystem; // MIGRATED: New Input System namespace
 
 public class MainManager : MonoBehaviour
 {
@@ -19,6 +19,8 @@ public class MainManager : MonoBehaviour
 
     private bool m_GameOver = false;
 
+    public Text BestScoreText;
+
     // MIGRATED: InputAction replaces Input.GetKeyDown(KeyCode.Space)
     private InputAction m_LaunchAction;
 
@@ -26,6 +28,7 @@ public class MainManager : MonoBehaviour
     void Awake()
     {
         m_LaunchAction = new InputAction("Launch", InputActionType.Button, "<Keyboard>/space");
+        LoadScore();
     }
 
     // MIGRATED: enable the action while the component is active
@@ -46,7 +49,7 @@ public class MainManager : MonoBehaviour
         const float step = 0.6f;
         int perLine = Mathf.FloorToInt(4.0f / step);
 
-        int[] pointCountArray = new [] {1,1,2,2,5,5};
+        int[] pointCountArray = new[] { 1, 1, 2, 2, 5, 5 };
         for (int i = 0; i < LineCount; ++i)
         {
             for (int x = 0; x < perLine; ++x)
@@ -78,6 +81,7 @@ public class MainManager : MonoBehaviour
         {
             if (m_LaunchAction.WasPressedThisFrame()) // MIGRATED: was Input.GetKeyDown(KeyCode.Space)
             {
+                SaveScore();
                 SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
             }
         }
@@ -89,9 +93,89 @@ public class MainManager : MonoBehaviour
         ScoreText.text = $"Score : {m_Points}";
     }
 
+    void UpdateBestScoreUI(Save save)
+    {
+        BestScoreText.text = $"Best Score : {save.player ?? "Name"} : {save.score}";
+    }
+
+    private class Save
+    {
+        public int score;
+        public string player;
+    }
+
     public void GameOver()
     {
         m_GameOver = true;
         GameOverText.SetActive(true);
+        SaveScore();
+    }
+
+    private string GetSavePath()
+    {
+        return Path.Combine(GetSaveDirectory(), "score_save.json");
+    }
+
+    // Built-in Unity WebGL function that flushes IDBFS to IndexedDB
+    [DllImport("__Internal")]
+    private static extern void JS_FileSystem_Sync();
+
+    private string GetSaveDirectory()
+    {
+        string dir =
+#if UNITY_WEBGL && !UNITY_EDITOR
+        Path.Combine("/idbfs", "DataPersistentProject_Save")
+#else
+        Application.persistentDataPath
+#endif
+        ;
+
+        if (Directory.Exists(dir) == false) Directory.CreateDirectory(dir);
+        
+         return dir;
+    }
+
+    private Save GetLastSave()
+    {
+        string savePath = GetSavePath();
+        if (string.IsNullOrEmpty(savePath)
+            || File.Exists(savePath) == false) return null;
+
+        string jsonContents = File.ReadAllText(savePath);
+        return JsonUtility.FromJson<Save>(jsonContents);
+    }
+
+    private void LoadScore()
+    {
+        var lastSave = GetLastSave();
+        Save saveToShow = lastSave ?? new Save() { score = 0 };
+
+        UpdateBestScoreUI(saveToShow);
+    }
+
+    private void SaveScore()
+    {
+        var lastSave = GetLastSave();
+        // Check if performed better
+        if (lastSave != null && lastSave.score > m_Points) return;
+
+        Save newSave = new Save();
+        newSave.player = PersistentData.Instance?.enteredName ?? "testingInEditor";
+        newSave.score = m_Points;
+
+        try
+        {
+            string jsonContent = JsonUtility.ToJson(newSave);
+            File.WriteAllText(GetSavePath(), jsonContent);
+
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+            JS_FileSystem_Sync();
+#endif
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"Save failed: {e.Message}");
+        }
     }
 }
